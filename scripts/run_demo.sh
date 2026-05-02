@@ -38,11 +38,23 @@ echo "==> on tue le leader (node1) pour tester le failover"
 kill $P1 2>/dev/null || true
 sleep 5
 
+# On retire node1 (mort) de la liste pour éviter les erreurs UNAVAILABLE.
+ALIVE="localhost:50052,localhost:50053"
+
 echo "==> 3 tâches après mort du leader"
-python -m src.client --op ECHO --payload "après-failover" --repeat 1
-python -m src.client --op SUM  --args 100,200             --repeat 1
-python -m src.client --op FACT --args 6                   --repeat 1
+python -m src.client --nodes "$ALIVE" --op ECHO --payload "après-failover"
+python -m src.client --nodes "$ALIVE" --op SUM  --args 100,200
+python -m src.client --nodes "$ALIVE" --op FACT --args 6
 
 echo
-echo "==> verrou : envoi concurrent du même task_id sur deux nœuds"
-python -m src.client --op SLEEP --args 2 --task-id "duplicate-X" --repeat 2
+echo "==> verrou : 2 clients en PARALLELE avec le MEME task_id"
+echo "   (le 2e doit attendre la libération du 1er → ~2s puis ~4s)"
+python -m src.client --nodes "$ALIVE" --op SLEEP --args 2 --task-id "duplicate-X" --seed 1 &
+C1=$!
+python -m src.client --nodes "$ALIVE" --op SLEEP --args 2 --task-id "duplicate-X" --seed 2 &
+C2=$!
+wait $C1 $C2
+
+echo
+echo "==> trace du verrou côté leader (node2) :"
+grep "duplicate-X" logs/node2.log | sed 's/^/   /'
